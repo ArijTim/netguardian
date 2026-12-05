@@ -1,0 +1,31 @@
+server:
+  port: ${PORT:8085}
+spring:
+  application:
+    name: analytics-service
+  datasource:
+    # read-only role: SELECT on monitoring, incident and inventory (credentials excluded)
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/netguardian}
+    username: ${DB_USERNAME:analytics_svc}
+    password: ${DB_PASSWORD}
+    hikari:
+      read-only: true
+      maximum-pool-size: 5
+
+netguardian:
+  security:
+    jwt-secret: ${JWT_SECRET}
+    internal-token: ${INTERNAL_API_TOKEN}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

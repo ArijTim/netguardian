@@ -1,0 +1,35 @@
+# secrets
+.env
+*.pem
+*.key
+
+# Java
+target/
+*.class
+.mvn/wrapper/maven-wrapper.jar
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# local build / smoke-test output
+*.log
+*.out
+
+.dev-stack.env

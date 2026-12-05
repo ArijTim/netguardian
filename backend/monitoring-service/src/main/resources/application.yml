@@ -1,0 +1,54 @@
+server:
+  port: ${PORT:8083}
+spring:
+  application:
+    name: monitoring-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/netguardian}?currentSchema=monitoring
+    username: ${DB_USERNAME:monitoring_svc}
+    password: ${DB_PASSWORD}
+  flyway:
+    schemas: monitoring
+    default-schema: monitoring
+  mvc:
+    async:
+      request-timeout: -1   # SSE stream stays open
+
+netguardian:
+  security:
+    jwt-secret: ${JWT_SECRET}
+    internal-token: ${INTERNAL_API_TOKEN}
+  services:
+    device-service: ${DEVICE_SERVICE_URL:http://device-service}
+    incident-service: ${INCIDENT_SERVICE_URL:http://incident-service}
+    collector-url: ${COLLECTOR_URL:http://localhost:8000}
+  polling:
+    enabled: ${POLLING_ENABLED:true}
+    tick-ms: ${POLLING_TICK_MS:5000}
+    device-refresh-seconds: ${POLLING_DEVICE_REFRESH_SECONDS:60}
+    icmp-batch-size: ${POLLING_ICMP_BATCH_SIZE:50}
+    snmp-threads: ${POLLING_SNMP_THREADS:4}
+    collector-timeout-seconds: ${COLLECTOR_TIMEOUT_SECONDS:60}
+  anomaly:
+    enabled: ${ANOMALY_ANALYSIS_ENABLED:true}
+    interval-minutes: ${ANOMALY_ANALYSIS_INTERVAL_MINUTES:5}
+    sensitivity: ${ANOMALY_SENSITIVITY:medium}
+    window-hours: ${ANOMALY_WINDOW_HOURS:24}
+  retention:
+    raw-days: ${RETENTION_RAW_DAYS:7}
+    checks-days: ${RETENTION_CHECKS_DAYS:30}
+    rollup-5m-days: ${RETENTION_ROLLUP_5M_DAYS:90}
+    rollup-1h-days: ${RETENTION_ROLLUP_1H_DAYS:730}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

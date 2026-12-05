@@ -1,0 +1,68 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          default-filters:
+            - StripPrefix=1
+            - RemoveRequestHeader=X-Internal-Token
+          routes:
+            - id: auth-service
+              uri: lb://auth-service
+              predicates:
+                - Path=/api/auth/**,/api/users/**,/api/audit/**
+            - id: device-service
+              uri: lb://device-service
+              predicates:
+                - Path=/api/devices/**,/api/sites/**,/api/segments/**,/api/credentials/**,/api/topology/**,/api/authorized-networks/**,/api/discovery/**
+            - id: monitoring-service
+              uri: lb://monitoring-service
+              predicates:
+                - Path=/api/monitoring/**
+            - id: incident-service
+              uri: lb://incident-service
+              predicates:
+                - Path=/api/alerts/**,/api/incidents/**
+            - id: analytics-service
+              uri: lb://analytics-service
+              predicates:
+                - Path=/api/analytics/**,/api/reports/**
+          httpclient:
+            connect-timeout: 3000
+            response-timeout: 30s
+
+netguardian:
+  gateway:
+    jwt-secret: ${JWT_SECRET}
+    cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5174}
+    rate-limit-per-minute: ${GATEWAY_RATE_LIMIT_PER_MINUTE:600}
+    login-rate-limit-per-minute: ${GATEWAY_LOGIN_RATE_LIMIT_PER_MINUTE:10}
+    # exact IPs of reverse proxies allowed to set X-Forwarded-For (compose: the nginx front end)
+    trusted-proxies: ${GATEWAY_TRUSTED_PROXIES:}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:}

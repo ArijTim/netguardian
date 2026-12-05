@@ -1,0 +1,254 @@
+# NetGuardian — full platform.
+#   cp .env.example .env   # then replace every CHANGE_ME
+#   docker compose up -d --build                 # platform only
+#   docker compose --profile lab up -d --build   # + simulated SNMP lab network (development / demos)
+# UI: http://localhost:${FRONTEND_PORT:-3000}   API: http://localhost:${GATEWAY_PORT:-8080}/api
+name: netguardian
+
+x-java-service: &java-service
+  restart: unless-stopped
+  mem_limit: 512m
+  networks: [core]
+  depends_on:
+    postgres: { condition: service_healthy }
+    discovery-service: { condition: service_healthy }
+
+x-java-env: &java-env
+  TZ: ${TZ:-UTC}
+  EUREKA_URL: http://discovery-service:8761/eureka
+  DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-netguardian}
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+  INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required}
+  LOG_FORMAT: ${LOG_FORMAT:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    networks: [core]
+    environment:
+      TZ: ${TZ:-UTC}
+      POSTGRES_DB: ${POSTGRES_DB:-netguardian}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?AUTH_DB_PASSWORD is required}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?INVENTORY_DB_PASSWORD is required}
+      MONITORING_DB_PASSWORD: ${MONITORING_DB_PASSWORD:?MONITORING_DB_PASSWORD is required}
+      INCIDENT_DB_PASSWORD: ${INCIDENT_DB_PASSWORD:?INCIDENT_DB_PASSWORD is required}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:?ANALYTICS_DB_PASSWORD is required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP probe: the temporary server that runs the init scripts listens on the unix socket only,
+      # so this turns healthy only once the roles and schemas exist.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  discovery-service:
+    build: { context: ./backend, args: { SERVICE: discovery-service } }
+    image: netguardian/discovery-service
+    pull_policy: build
+    restart: unless-stopped
+    mem_limit: 384m
+    networks: [core]
+    environment:
+      TZ: ${TZ:-UTC}
+      PORT: 8761
+      EUREKA_HOSTNAME: discovery-service
+
+  auth-service:
+    <<: *java-service
+    build: { context: ./backend, args: { SERVICE: auth-service } }
+    image: netguardian/auth-service
+    pull_policy: build
+    environment:
+      <<: *java-env
+      PORT: 8081
+      DB_USERNAME: auth_svc
+      DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES:-480}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@netguardian.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-true}
+
+  device-service:
+    <<: *java-service
+    build: { context: ./backend, args: { SERVICE: device-service } }
+    image: netguardian/device-service
+    pull_policy: build
+    environment:
+      <<: *java-env
+      PORT: 8082
+      DB_USERNAME: inventory_svc
+      DB_PASSWORD: ${INVENTORY_DB_PASSWORD}
+      CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:?CREDENTIALS_ENCRYPTION_KEY is required}
+      COLLECTOR_URL: http://python-monitoring:8000
+      DISCOVERY_ALLOW_NON_PRIVATE: ${DISCOVERY_ALLOW_NON_PRIVATE:-false}
+      DISCOVERY_MAX_RATE_PPS: ${DISCOVERY_MAX_RATE_PPS:-50}
+
+  monitoring-service:
+    <<: *java-service
+    build: { context: ./backend, args: { SERVICE: monitoring-service } }
+    image: netguardian/monitoring-service
+    pull_policy: build
+    environment:
+      <<: *java-env
+      PORT: 8083
+      DB_USERNAME: monitoring_svc
+      DB_PASSWORD: ${MONITORING_DB_PASSWORD}
+      COLLECTOR_URL: http://python-monitoring:8000
+      POLLING_ENABLED: ${POLLING_ENABLED:-true}
+      POLLING_SNMP_THREADS: ${POLLING_SNMP_THREADS:-4}
+      RETENTION_RAW_DAYS: ${RETENTION_RAW_DAYS:-7}
+      RETENTION_ROLLUP_5M_DAYS: ${RETENTION_ROLLUP_5M_DAYS:-90}
+      RETENTION_ROLLUP_1H_DAYS: ${RETENTION_ROLLUP_1H_DAYS:-730}
+      RETENTION_CHECKS_DAYS: ${RETENTION_CHECKS_DAYS:-30}
+      ANOMALY_ANALYSIS_ENABLED: ${ANOMALY_ANALYSIS_ENABLED:-true}
+      ANOMALY_ANALYSIS_INTERVAL_MINUTES: ${ANOMALY_ANALYSIS_INTERVAL_MINUTES:-5}
+      ANOMALY_SENSITIVITY: ${ANOMALY_SENSITIVITY:-medium}
+
+  incident-service:
+    <<: *java-service
+    build: { context: ./backend, args: { SERVICE: incident-service } }
+    image: netguardian/incident-service
+    pull_policy: build
+    environment:
+      <<: *java-env
+      PORT: 8084
+      DB_USERNAME: incident_svc
+      DB_PASSWORD: ${INCIDENT_DB_PASSWORD}
+
+  analytics-service:
+    <<: *java-service
+    build: { context: ./backend, args: { SERVICE: analytics-service } }
+    image: netguardian/analytics-service
+    pull_policy: build
+    environment:
+      <<: *java-env
+      PORT: 8085
+      DB_USERNAME: analytics_svc
+      DB_PASSWORD: ${ANALYTICS_DB_PASSWORD}
+
+  api-gateway:
+    build: { context: ./backend, args: { SERVICE: api-gateway } }
+    image: netguardian/api-gateway
+    pull_policy: build
+    restart: unless-stopped
+    mem_limit: 512m
+    networks: [core]
+    depends_on:
+      discovery-service: { condition: service_healthy }
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-UTC}
+      PORT: 8080
+      EUREKA_URL: http://discovery-service:8761/eureka
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      GATEWAY_RATE_LIMIT_PER_MINUTE: ${GATEWAY_RATE_LIMIT_PER_MINUTE:-600}
+      GATEWAY_LOGIN_RATE_LIMIT_PER_MINUTE: ${GATEWAY_LOGIN_RATE_LIMIT_PER_MINUTE:-10}
+      # only the bundled nginx may set X-Forwarded-For (per-client rate limiting behind the proxy)
+      GATEWAY_TRUSTED_PROXIES: ${FRONTEND_IP:-172.28.0.10}
+      LOG_FORMAT: ${LOG_FORMAT:-}
+
+  python-monitoring:
+    build: { context: ./python-monitoring, target: runtime }
+    image: netguardian/python-monitoring
+    pull_policy: build
+    restart: unless-stopped
+    mem_limit: 512m
+    # unprivileged ICMP (datagram sockets) for the non-root collector
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      core: {}
+      lab: { ipv4_address: 172.31.77.5 }
+    environment:
+      TZ: ${TZ:-UTC}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required}
+      DISCOVERY_ALLOW_NON_PRIVATE: ${DISCOVERY_ALLOW_NON_PRIVATE:-false}
+      DISCOVERY_MAX_RATE_PPS: ${DISCOVERY_MAX_RATE_PPS:-50}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+  frontend:
+    build: { context: ./frontend }
+    image: netguardian/frontend
+    pull_policy: build
+    restart: unless-stopped
+    networks:
+      core: { ipv4_address: "${FRONTEND_IP:-172.28.0.10}" }
+    depends_on:
+      api-gateway: { condition: service_started }
+    ports:
+      - "${FRONTEND_PORT:-3000}:8080"
+    environment:
+      GATEWAY_URL: http://api-gateway:8080
+
+  # ---------------------------------------------------------------- simulation lab (profile "lab")
+  # Real SNMP agents (net-snmp) on an isolated Docker network. Their metrics are REAL measurements of
+  # these containers; nothing here is labelled or reported as production equipment.
+  lab-router-1:
+    profiles: [lab]
+    build: ./infra/simulation/snmpd
+    image: netguardian/lab-snmpd
+    pull_policy: build
+    restart: unless-stopped
+    networks: { lab: { ipv4_address: 172.31.77.10 } }
+    environment:
+      LAB_COMMUNITY: ${LAB_COMMUNITY:-}
+      LAB_SYS_NAME: lab-router-1
+      LAB_SYS_DESCR: Linux lab-router-1 router (net-snmp lab agent)
+
+  lab-linux-1:
+    profiles: [lab]
+    build: ./infra/simulation/snmpd   # same image as lab-router-1 (build cache)
+    image: netguardian/lab-snmpd
+    pull_policy: build
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]         # tc netem: 180 ms added latency on eth0
+    networks: { lab: { ipv4_address: 172.31.77.20 } }
+    environment:
+      LAB_COMMUNITY: ${LAB_COMMUNITY:-}
+      LAB_SYS_NAME: lab-linux-1
+      LAB_LATENCY_MS: 180
+
+  lab-switch-1:
+    profiles: [lab]
+    build: ./infra/simulation/snmpd
+    image: netguardian/lab-snmpd
+    pull_policy: build
+    restart: unless-stopped
+    networks: { lab: { ipv4_address: 172.31.77.30 } }
+    environment:
+      LAB_COMMUNITY: ${LAB_COMMUNITY:-}
+      LAB_SYS_NAME: lab-switch-1
+      LAB_SYS_DESCR: Linux lab-switch-1 switch (net-snmp lab agent)
+
+  lab-traffic:
+    profiles: [lab]
+    image: alpine:3.20
+    restart: unless-stopped
+    networks: { lab: { ipv4_address: 172.31.77.40 } }
+    # steady ICMP load so the agents' interface counters move (lab network only)
+    command: ["sh", "-c", "while true; do ping -q -c 50 -i 0.2 -s 1200 172.31.77.10; ping -q -c 50 -i 0.2 -s 1200 172.31.77.30; done"]
+
+networks:
+  core:
+    ipam:
+      config:
+        # dynamic addresses come from ip_range only, so the fixed FRONTEND_IP (outside it) is never taken
+        - subnet: ${CORE_SUBNET:-172.28.0.0/24}
+          ip_range: ${CORE_IP_RANGE:-172.28.0.128/25}
+  lab:
+    ipam:
+      config:
+        - subnet: 172.31.77.0/24
+          ip_range: 172.31.77.128/25
+
+volumes:
+  pgdata:

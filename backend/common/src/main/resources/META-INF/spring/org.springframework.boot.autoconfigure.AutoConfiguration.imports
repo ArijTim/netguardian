@@ -1,0 +1,2 @@
+com.netguardian.common.security.NetGuardianSecurityAutoConfiguration
+com.netguardian.common.web.NetGuardianWebAutoConfiguration
