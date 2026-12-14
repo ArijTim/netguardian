@@ -1,0 +1,51 @@
+# NetGuardian — HTTPS front end (compose profile "tls"). Terminates TLS and forwards to the nginx front end.
+#   TLS_DOMAIN=localhost (default)  → certificate from Caddy's local CA (browser warning until that CA is trusted)
+#   TLS_DOMAIN=nms.example.com      → publicly trusted certificate from Let's Encrypt / ZeroSSL (ACME):
+#                                     the name must resolve to this host and ports 80 + 443 must be reachable
+#   TLS_GLOBAL_OPTIONS=local_certs  → always use the local CA (internal hostnames that no public CA can validate)
+{
+	admin off
+	# the container listens on the host's port numbers, so HTTP → HTTPS redirects carry the right port
+	http_port {$HTTP_PORT:80}
+	https_port {$HTTPS_PORT:443}
+	# HTTP/3 would be advertised on a UDP port compose does not publish
+	servers {
+		protocols h1 h2
+	}
+	{$TLS_GLOBAL_OPTIONS}
+}
+
+# Plain HTTP → HTTPS. Explicit, because the automatic redirect drops a non-default HTTPS_PORT.
+# ACME HTTP-01 challenges are still answered here before the redirect.
+http://{$TLS_DOMAIN:localhost} {
+	redir https://{host}:{$HTTPS_PORT:443}{uri} 308
+}
+
+{$TLS_DOMAIN:localhost} {
+	# Caddy discards X-Forwarded-For sent by clients (no trusted_proxies here) and sends the address it saw;
+	# nginx appends this proxy's address and the gateway skips both trusted hops to find the client.
+	reverse_proxy frontend:8080 {
+		# server-sent events (/api/monitoring/stream): write every event immediately
+		flush_interval -1
+	}
+
+	header {
+		# 0 by default so trying the stack on localhost does not pin HTTPS in the browser; set 31536000 in production
+		Strict-Transport-Security "max-age={$TLS_HSTS_MAX_AGE:0}"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+# Container health check only (not published): Caddy is up and reaches nginx. A check over HTTPS would need a
+# certificate for 127.0.0.1, which a public CA never issues.
+http://:8999 {
+	handle /healthz {
+		reverse_proxy frontend:8080
+	}
+	respond 404
+}

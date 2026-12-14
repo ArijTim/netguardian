@@ -1,0 +1,44 @@
+# Run NetGuardian from the images published on GitHub Container Registry instead of building them locally.
+#   GHCR_OWNER=<github-owner> IMAGE_TAG=1.0.0 \
+#     docker compose -f docker-compose.yml -f docker-compose.ghcr.yml [--profile lab] [--profile tls] up -d
+# IMAGE_TAG: a release (1.0.0), `latest` (newest release) or `edge` (latest master build). Pin a release in production.
+x-ghcr: &ghcr
+  pull_policy: always
+
+services:
+  discovery-service:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-discovery-service:${IMAGE_TAG:-latest}
+  api-gateway:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-api-gateway:${IMAGE_TAG:-latest}
+  auth-service:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-auth-service:${IMAGE_TAG:-latest}
+  device-service:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-device-service:${IMAGE_TAG:-latest}
+  monitoring-service:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-monitoring-service:${IMAGE_TAG:-latest}
+  incident-service:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-incident-service:${IMAGE_TAG:-latest}
+  analytics-service:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-analytics-service:${IMAGE_TAG:-latest}
+  python-monitoring:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-python-monitoring:${IMAGE_TAG:-latest}
+  frontend:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-frontend:${IMAGE_TAG:-latest}
+  lab-router-1:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-lab-snmpd:${IMAGE_TAG:-latest}
+  lab-linux-1:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-lab-snmpd:${IMAGE_TAG:-latest}
+  lab-switch-1:
+    <<: *ghcr
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/netguardian-lab-snmpd:${IMAGE_TAG:-latest}
