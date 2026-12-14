@@ -117,14 +117,22 @@ public class GatewaySecurityConfig {
 
     /**
      * Rate-limit key. X-Forwarded-For is honoured only when the direct peer is a configured trusted proxy (the bundled
-     * nginx front end); the right-most entry is the address that proxy saw. Anyone else could forge the header.
+     * nginx front end, and the optional TLS proxy in front of it). Entries are read right to left, skipping trusted
+     * proxies: the first other address is the one the outermost trusted proxy saw. Entries further left were written
+     * by the client and could be forged.
      */
     static String clientIp(String peer, String forwardedFor, List<String> trustedProxies) {
         if (peer == null) return "unknown";
         if (forwardedFor == null || !trustedProxies.contains(peer)) return peer;
         String[] hops = forwardedFor.split(",");
-        String last = hops[hops.length - 1].trim();
-        return last.isEmpty() ? peer : last;
+        String candidate = peer;
+        for (int i = hops.length - 1; i >= 0; i--) {
+            String hop = hops[i].trim();
+            if (hop.isEmpty()) break;
+            candidate = hop;
+            if (!trustedProxies.contains(hop)) break;
+        }
+        return candidate;
     }
 
     static Mono<Void> problem(ServerHttpResponse response, HttpStatus status, String detail) {
