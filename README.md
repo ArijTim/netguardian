@@ -1,10 +1,13 @@
 # NetGuardian
 
+[![CI](https://github.com/ArijTim/netguardian/actions/workflows/ci.yml/badge.svg)](https://github.com/ArijTim/netguardian/actions/workflows/ci.yml)
+[![Container images](https://github.com/ArijTim/netguardian/actions/workflows/images.yml/badge.svg)](https://github.com/ArijTim/netguardian/actions/workflows/images.yml)
+
 Intelligent network monitoring & management platform: device inventory, authorized discovery,
 topology, ICMP/SNMP monitoring, interface metrics, anomaly detection, alerts & incidents, analytics.
 
-**Status: Phases 1–7 complete** — the whole platform runs with Docker Compose, on real ICMP/SNMP measurements.
-Known gaps (no TLS in the bundled stack, no CI pipeline) are listed at the end of DEVELOPMENT_PROGRESS.md.
+**Status: Phases 1–8 complete** — the whole platform runs with Docker Compose, on real ICMP/SNMP measurements,
+optionally behind HTTPS; GitHub Actions tests every change and publishes the images to GitHub Container Registry.
 See [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) for what is actually implemented.
 
 ## Deploy with Docker Compose
@@ -13,7 +16,7 @@ Requires Docker with Compose v2 (Docker Desktop on Windows/macOS). Nothing else:
 repository (Maven, Node and Python run inside the build).
 
 ```bash
-cp .env.example .env      # then fill in every REQUIRED value (see the comments in the file)
+bash scripts/generate-env.sh   # .env from .env.example with random secrets (or copy it and fill in every REQUIRED value)
 docker compose up -d --build
 ```
 
@@ -50,8 +53,37 @@ event stream through both proxies. `docker compose stop lab-switch-1` shows a de
 
 All settings come from `.env` ([.env.example](.env.example) documents each one). Required: `POSTGRES_PASSWORD`, the
 five `*_DB_PASSWORD`, `JWT_SECRET` (≥ 32 bytes), `CREDENTIALS_ENCRYPTION_KEY` (base64 of exactly 32 bytes),
-`INTERNAL_API_TOKEN`, `ADMIN_PASSWORD`; `docker compose` refuses to start while one is empty. The lab profile also needs `LAB_COMMUNITY` (the lab agents exit without it). Generate secrets with
-`openssl rand -base64 48` (JWT) and `openssl rand -base64 32` (credentials key).
+`INTERNAL_API_TOKEN`, `ADMIN_PASSWORD`; `docker compose` refuses to start while one is empty. The lab profile also needs `LAB_COMMUNITY` (the lab agents exit without it). `scripts/generate-env.sh` fills
+them all; by hand: `openssl rand -base64 48` (JWT) and `openssl rand -base64 32` (credentials key).
+
+### HTTPS (`tls` profile)
+
+```bash
+docker compose --profile tls up -d --build     # add --profile lab as needed
+```
+
+Caddy (`tls-proxy`) terminates TLS on `HTTPS_PORT` (443) and forwards to nginx; `HTTP_PORT` (80) redirects to HTTPS.
+
+- `TLS_DOMAIN=localhost` (default): certificate from Caddy's local CA, so the browser warns until you trust that CA
+  (`docker compose cp tls-proxy:/data/caddy/pki/authorities/local/root.crt .` then import it).
+- `TLS_DOMAIN=nms.example.com`: a publicly trusted Let's Encrypt certificate. The name must resolve to the host and
+  ports 80 and 443 must be reachable from the internet. For internal names, set `TLS_GLOBAL_OPTIONS=local_certs`.
+- In production set `TLS_HSTS_MAX_AGE=31536000`, and `FRONTEND_BIND=127.0.0.1` / `GATEWAY_BIND=127.0.0.1` so the
+  plain-HTTP ports are no longer reachable from the network.
+
+The HTTPS origin is added to the gateway's CORS origins automatically. The gateway trusts `X-Forwarded-For` only from
+nginx and the TLS proxy, so login limits stay per client.
+
+### Run from the published images
+
+GitHub Actions publishes every image to `ghcr.io/<owner>/netguardian-<service>`: `edge` for the latest `master`,
+`1.2.3` / `1.2` / `latest` for a `v1.2.3` tag. To deploy without building:
+
+```bash
+GHCR_OWNER=<owner> IMAGE_TAG=1.2.3 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d
+```
+
+New GHCR packages are private: make them public in the package settings, or `docker login ghcr.io` first.
 
 ### Operations
 
@@ -69,7 +101,7 @@ docker compose down -v                        # stop and DELETE the database
 | `Bind for 0.0.0.0:8080 failed: port is already allocated` (or 3000) | Another program uses the port: set `GATEWAY_PORT` / `FRONTEND_PORT` in `.env`, e.g. `18080` / `13000`, and add the new UI origin to `CORS_ALLOWED_ORIGINS` only if a browser calls the gateway directly. |
 | Services restart with `password authentication failed` | The database passwords are applied only when the `pgdata` volume is first created. After changing them in `.env`, either change them in PostgreSQL too or reset with `docker compose down -v` (deletes all data). |
 | `Pool overlaps with other one on this address space` | `172.28.0.0/24` or `172.31.77.0/24` is already used on the host: change `CORE_SUBNET`, `CORE_IP_RANGE` and `FRONTEND_IP` together (`FRONTEND_IP` inside the subnet, outside the range). The lab network is created even without the `lab` profile because the collector always joins it. |
-| UI shows *Forbidden* at sign-in | A proxy in front of nginx rewrote the `Host` header; nginx forwards it so the gateway sees one origin. Keep `Host` intact, or list the UI origin in `CORS_ALLOWED_ORIGINS`. |
+| UI shows *Forbidden* at sign-in | The gateway did not recognise the page's origin. Behind the `tls` profile, `TLS_DOMAIN` / `HTTPS_PORT` must match the address in the browser. Behind another proxy, keep the `Host` header intact, or list the UI origin in `CORS_ALLOWED_ORIGINS`. |
 | `429 Too Many Requests` at sign-in | Login is limited to `GATEWAY_LOGIN_RATE_LIMIT_PER_MINUTE` (10) per client IP; wait a minute. On Docker Desktop (Windows/macOS) every browser reaches nginx from the same bridge address, so that limit is shared by all users; real client addresses are kept on a Linux host. |
 | A service stays `starting` / API answers 503 | It has not registered with Eureka yet (up to ~1 min after start). `docker compose logs <service>` shows why if it keeps failing. |
 | ICMP checks all fail, collector log says *ICMP sockets unavailable* | The non-root collector uses unprivileged ICMP sockets enabled by the `net.ipv4.ping_group_range` sysctl set in compose. A runtime that refuses this sysctl needs raw sockets instead (`ICMP_PRIVILEGED=true`, collector run with `NET_RAW` as root) — not the default, not tested here. |
