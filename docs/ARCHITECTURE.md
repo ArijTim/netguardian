@@ -124,10 +124,10 @@ backend/
   incident to `RESOLVED`; registration creates `VIEWER` accounts only.
 - **Transport/infra**: secrets only via env (`.env`, never committed); in `docker-compose.yml` only the
   frontend and the gateway are published (PostgreSQL, Eureka, the five services and the collector are not); per-IP
-  rate limit at the gateway — behind the bundled nginx the client address comes from `X-Forwarded-For`, trusted
-  only from the nginx container's fixed IP (`GATEWAY_TRUSTED_PROXIES`); login lockout after 5 failures for 15 min.
-  The compose stack serves plain HTTP: put a TLS-terminating reverse proxy in front of the frontend port for any
-  deployment beyond a single workstation or lab.
+  rate limit at the gateway — behind the bundled proxies the client address comes from `X-Forwarded-For`, trusted
+  only from the fixed IPs of nginx and the TLS proxy (`GATEWAY_TRUSTED_PROXIES`) and read right to left past those
+  proxies; login lockout after 5 failures for 15 min. HTTPS: compose profile `tls` (Caddy in front of nginx, local
+  CA or ACME); without it the stack serves plain HTTP, acceptable on a single workstation or lab only.
 - **Input validation**: Bean Validation on all DTOs, Pydantic on Python; RFC 7807 problem
   responses from a global exception handler.
 - **Audit**: security-relevant actions (login, user/role change, credential change, discovery
